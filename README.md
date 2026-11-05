@@ -3,7 +3,7 @@
 A [Herdr](https://herdr.dev) mod: a file browser for the folder your focused pane is in. It's fast, has a
 right-click menu, and opens files in the programs they belong to.
 
-![The Explorer panel next to a terminal](preview.png)
+![The right-click menu on a folder, with git colors in the tree](preview.png)
 
 ## What it does
 
