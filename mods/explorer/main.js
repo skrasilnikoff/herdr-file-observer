@@ -3,8 +3,8 @@
 // and Zed-style keys. The same mod draws its own menu and dialogs (props().mode).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, shared, openOverlay } from "herdr";
-import { join, parent, isWin, directory, openExternal, copyInto, changed, attempt } from "./fsops.js";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, shared, openOverlay, checking } from "herdr";
+import { join, parent, isWin, directory, skipName, openExternal, copyInto, changed, attempt } from "./fsops.js";
 import { Menu, items, menuHeight, ask } from "./menu.js";
 import { Ask } from "./ask.js";
 
@@ -15,6 +15,36 @@ function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
+const OPEN_KEY = "explorer.open";
+const OPEN_ROOTS = 40, OPEN_FOLDERS = 200;
+
+function loadOpen() {
+  try {
+    const data = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "{}");
+    if (data && typeof data === "object" && !Array.isArray(data)) return data;
+  } catch {}
+  return {};
+}
+
+function foldersFor(k) {
+  const row = loadOpen()[k];
+  if (Array.isArray(row)) return row;
+  return Array.isArray(row?.folders) ? row.folders : [];
+}
+
+function saveOpen(k, folders) {
+  if (checking() || !k) return;
+  const data = loadOpen();
+  const list = [...folders].filter(Boolean).slice(0, OPEN_FOLDERS);
+  if (!list.length) delete data[k];
+  else data[k] = { folders: list, at: Date.now() };
+  const entries = Object.entries(data);
+  if (entries.length > OPEN_ROOTS) {
+    entries.sort((a, b) => (a[1]?.at ?? 0) - (b[1]?.at ?? 0));
+    for (const [id] of entries.slice(0, entries.length - OPEN_ROOTS)) delete data[id];
+  }
+  localStorage.setItem(OPEN_KEY, JSON.stringify(data));
+}
 
 // The editor only has syntect's default grammars, so map to the closest one it has.
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", lock: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", astro: "html",
@@ -102,9 +132,13 @@ class Tree {
   refresh(cx) {
     const { cwd, on } = location(), next = key();
     if (next !== this.context?.key) {
-      if (this.context) this.saved.set(this.context.key, { folders: this.folders, file: this.file, sel: this.sel });
+      if (this.context) {
+        this.saved.set(this.context.key, { folders: this.folders, file: this.file, sel: this.sel });
+        saveOpen(this.context.key, this.folders);
+      }
       const saved = this.saved.get(next);
-      this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map();
+      this.folders = new Set(saved?.folders ?? foldersFor(next));
       this.pending = new Set(); this.marks = {}; this.show(null); this.watched = null; this.error = null; this.limited = false;
       this.loading = false; this.again = false; this.sel = saved?.sel;
       if (saved?.file) this.show(saved.file, cx);
@@ -136,9 +170,12 @@ class Tree {
     });
   }
 
+  persist() { saveOpen(this.context?.key, this.folders); }
+
   open(path, cx) {
     if (this.folders.has(path)) return;
     this.folders.add(path);
+    this.persist();
     if (this.entries.has(path) || this.pending.has(path)) return;
     const context = this.context;
     this.pending.add(path);
@@ -156,6 +193,7 @@ class Tree {
         this.entries.delete(folder);
       }
     } else this.open(path, cx);
+    this.persist();
     cx.notify();
   }
 
@@ -214,12 +252,15 @@ class Tree {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
+      if (skipName(entry.name)) continue;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
       const mark = this.marks[entry.dir ? "dir:" + path : path] ?? (entry.dir ? this.marks[path] : null);
       const color = mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : mark ? t.ansi3 : null;
       this.visible.push({ path, dir: entry.dir });
+      const full = this.root ? join(this.root, path) : null;
       out.push(h_flex().id(`file-${path}`).h(24).flex_none().pl(8 + depth * 14).pr(8).gap(6).items_center().rounded(5).cursor_pointer().hover(s => s.bg(t.hover))
         .when(this.sel === path, el => el.bg(t.selected))
+        .when(Boolean(full), el => el.drag_paths([full], { on: this.on ?? null }))
         .on_click((e, cx) => {
           this.sel = path; this.h.focus();
           if (entry.dir) this.toggle(path, cx);
@@ -274,7 +315,7 @@ class Tree {
         .when(Boolean(this.root), el => el
           .child(tool("fm-newfile", "plus", "New file", () => ask("newfile", this.target("", true))))
           .child(tool("fm-newfolder", "folder-plus", "New folder", () => ask("newfolder", this.target("", true))))
-          .child(tool("fm-collapse", "minus", "Collapse all", (_e, cx) => { this.folders.clear(); for (const k of [...this.entries.keys()]) if (k) this.entries.delete(k); cx.notify(); }))
+          .child(tool("fm-collapse", "minus", "Collapse all", (_e, cx) => { this.folders.clear(); for (const k of [...this.entries.keys()]) if (k) this.entries.delete(k); this.persist(); cx.notify(); }))
           .child(tool("fm-more", "settings", "More", () => this.menu("", true, true)))))
       .child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(4).track_focus(this.h).on_key_down((e, cx) => this.onKey(e, cx))
         .on_mouse_down("right", () => this.root && this.menu("", true, true))

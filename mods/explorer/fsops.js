@@ -32,19 +32,27 @@ async function sh(script, args, on) {
 }
 
 const LIMIT = 1000;
+const MAC_JUNK = new Set([
+  ".DS_Store", ".AppleDouble", ".LSOverride", ".Spotlight-V100", ".Trashes",
+  ".fseventsd", ".TemporaryItems", ".VolumeIcon.icns", ".apdisk", ".localized",
+]);
+export function skipName(name) {
+  return name === ".git" || MAC_JUNK.has(name) || name.startsWith("._");
+}
+const shown = list => list.filter(e => e?.name && !skipName(e.name));
 
 async function powershellDirectory(path, on) {
   // Links keep directory attributes even when dangling; check their target.
   const out = await ps("param($p) @(Get-ChildItem -LiteralPath $p -Force | Where-Object Name -ne '.git' | Select-Object -First " + (LIMIT + 1) + " | ForEach-Object { @{ name=$_.Name; dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))) } }) | ConvertTo-Json -Compress", [q(path)], on);
   const result = JSON.parse(out || "[]");
-  return Array.isArray(result) ? result : [result];
+  return shown(Array.isArray(result) ? result : [result]);
 }
 
 export async function directory(path, on) {
   if (!on) {
     try {
       const all = await fs.readdir(path, { withFileTypes: true });
-      return all.filter(e => e.name !== ".git").map(e => ({ name: e.name, dir: e.isDirectory() }));
+      return shown(all.map(e => ({ name: e.name, dir: e.isDirectory() })));
     } catch { /* outside home or unreadable: the slow way below says why */ }
     if (isWin()) return powershellDirectory(path);
   }
@@ -57,7 +65,7 @@ export async function directory(path, on) {
   }
   const fields = out.split("\0"), list = [];
   for (let i = 0; i + 1 < fields.length; i += 2) list.push({ name: fields[i + 1], dir: fields[i] === "d" });
-  return list;
+  return shown(list);
 }
 
 const winPath = p => p.replace(/\//g, "\\");

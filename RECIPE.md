@@ -61,11 +61,15 @@ right. Under it, a 12px `muted` line: `In <folder>` (plus `· a/b.txt creates fo
 
 - It shows the focused pane's `cwd` (`panes()`), else `focused().cwd`, else the active space's folder. On a
   space with a `machine`, everything runs there. When that location changes, it keeps the old one's open
-  folders, selection and previewed file in memory and restores them when you come back.
+  folders, selection and previewed file in memory and restores them when you come back. Open folders are also
+  written to `localStorage` key `explorer.open` (capped at 200 folders per root and 40 roots) and restored
+  after a Herdr restart.
 - Local listing uses `fs/promises` `readdir(path, { withFileTypes: true })`. If that throws (outside the
   home folder, for example), it falls back to PowerShell `Get-ChildItem` on Windows or an `sh` glob loop
-  elsewhere. Remote spaces always use the `sh` loop, or PowerShell when the machine has no `sh`. `.git` is
-  never listed.
+  elsewhere. Remote spaces always use the `sh` loop, or PowerShell when the machine has no `sh`. Listings skip
+  `.git`, macOS Finder junk (`.DS_Store`, `.AppleDouble`, `.LSOverride`, `.Spotlight-V100`, `.Trashes`,
+  `.fseventsd`, `.TemporaryItems`, `.VolumeIcon.icns`, `.apdisk`, `.localized`) and AppleDouble `._*` names.
+  Other dotted names stay visible.
 - A refresh lists the root and every open folder in parallel and renders, then runs git: `rev-parse
   --show-toplevel`, then `--no-optional-locks -c core.fsmonitor=false status --porcelain=v1 -z --no-renames
   --untracked-files=all`. Git paths are matched to the shown folder by prefix, ignoring case and slash
@@ -94,15 +98,18 @@ right. Under it, a 12px `muted` line: `In <folder>` (plus `· a/b.txt creates fo
   `rm -rf`; rename, create and copy with `mv`, `mkdir -p`/`: >` and `cp -R` in `sh`.
 - Terminal here runs `terminal.open {folder, place: "right"}`. Copy items use `cx.write_to_clipboard`.
 - Dropping files (`on_drop`) on a folder row or the tree copies them in (local only).
+- Each row with an absolute path is a `drag_paths` source. Dropping it on a terminal pastes the quoted path
+  and does not press Enter. Remote rows pass `{ on }` so the path stays on that machine.
 
 ## Built from
 
 - `mods/explorer/`: `main.js` (the default export picks Tree, Menu or Ask by `props().mode`), `fsops.js`
   (listing, path joining, file actions, the `explorer.changed` signal), `menu.js` (items and the popup),
   `ask.js` (the dialog), and four icons: `chevron-down`, `chevron-right`, `file`, `folder`.
-- `mod.json`: `{ "place": "right", "size": 340, "focusable": true }`.
+- `mod.json`: `{ "place": "none", "size": 340, "focusable": true }`.
 - `herdr`: `spaces`, `panes`, `focused`, `exec`, `readTextFile`, `watchFolder`, `theme`, `settings`,
-  `window`, `props`, `shared`, `setShared`, `openOverlay`, `closeOverlay`, `notify`, `run`.
+  `window`, `props`, `shared`, `setShared`, `openOverlay`, `closeOverlay`, `notify`, `run`, `checking`.
+  `localStorage` key `explorer.open` holds expanded folders across restarts.
 - `gpui-base`: `Editor`, `EditorState`, `InputState`, `Input`.
 
 ## Watch out
@@ -128,3 +135,6 @@ right. Under it, a 12px `muted` line: `In <folder>` (plus `· a/b.txt creates fo
 - New file `x/y.txt` in an empty folder creates both and opens `x` with `y.txt` selected.
 - Delete puts the file in the Recycle Bin/Trash.
 - Switching to another pane's folder and back restores the open folders and the preview.
+- After `app.restart`, the same folder still has those subfolders open.
+- `.DS_Store` and `._*` names are absent from the tree; `.cursor` and `.gitignore` are still listed.
+- Dragging a row onto a terminal pastes its quoted path and does not send Enter.
